@@ -4,13 +4,14 @@ local ltn12 = require("ltn12")
 
 local VERSION = require("readingruler_version")
 
-local RELEASE_API = "https://api.github.com/repos/syakhisk/readingruler.koplugin/releases?per_page=1"
+local RELEASE_API = "https://api.github.com/repos/syakhisk/readingruler.koplugin"
+    .. "/releases?per_page=1"
 
 local Github = {}
 
 function Github:newestRelease()
     local responseBody = {}
-    local res, code, responseHeaders = https.request({
+    local _, code = https.request({
         url = RELEASE_API,
         sink = ltn12.sink.table(responseBody),
     })

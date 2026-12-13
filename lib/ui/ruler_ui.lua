@@ -1,16 +1,18 @@
 local _ = require("gettext")
-local Device = require("device")
 local Event = require("ui/event")
 local Font = require("ui/font")
-local FrameContainer = require("ui/widget/container/framecontainer")
 local Geom = require("ui/geometry")
-local LineWidget = require("ui/widget/linewidget")
 local MovableContainer = require("ui/widget/container/movablecontainer")
 local Notification = require("ui/widget/notification")
-local Screen = Device.screen
 local UIManager = require("ui/uimanager")
 local WidgetContainer = require("ui/widget/container/widgetcontainer")
 local logger = require("logger")
+
+local function trace(...)
+    if logger.LvDEBUG then
+        logger.LvDEBUG("ReadingRuler", ...)
+    end
+end
 
 local ignore_events = {
     "hold",
@@ -26,29 +28,67 @@ local ignore_events = {
 local RulerUI = WidgetContainer:new()
 
 function RulerUI:new(args)
-    -- Create a new instance of RulerUI
     local o = WidgetContainer:new(args)
     setmetatable(o, self)
     self.__index = self
 
-    -- Initialize properties
     o.ruler = args.ruler
     o.settings = args.settings
     o.ui = args.ui
     o.document = args.document
+    o.on_enabled_changed = args.on_enabled_changed
 
-    -- Initialize the ruler UI
     o:init()
 
     return o
 end
 
 function RulerUI:init()
-    -- State
     self.ruler_widget = nil
     self.touch_container_widget = nil
     self.movable_widget = nil
-    self.is_built = false
+end
+
+-- Paints every ruler segment with the same drawers core uses for
+-- highlights (ReaderView:drawHighlightRect): underscore, strikeout,
+-- invert, lighten. Segments are relative to the widget's own box.
+-- Extends Widget: MovableContainer calls getSize() on its child.
+local Widget = require("ui/widget/widget")
+local RulerPaint = Widget:extend({})
+
+local function paintDashed(bb, x, y, width, thickness, color)
+    local dash_length, gap_length = 14, 10
+    local cursor = x
+    while cursor < x + width do
+        bb:paintRect(cursor, y, math.min(dash_length, x + width - cursor), thickness, color)
+        cursor = cursor + dash_length + gap_length
+    end
+end
+
+function RulerPaint:paintTo(bb, x, y)
+    local props = self.props or {}
+    local thickness = props.thickness or 2
+    for _, segment in ipairs(self.segments or {}) do
+        local segment_x, segment_y = x + segment.x, y + segment.y
+        local width, height = segment.w, segment.h
+        if props.drawer == "invert" then
+            bb:invertRect(segment_x, segment_y, width, height)
+        elseif props.drawer == "lighten" then
+            bb:darkenRect(segment_x, segment_y, width, height, props.intensity or 0.2)
+        elseif props.drawer == "strikeout" then
+            bb:paintRect(
+                segment_x,
+                segment_y + math.floor(height / 2),
+                width,
+                thickness,
+                props.color
+            )
+        elseif props.style == "dashed" then
+            paintDashed(bb, segment_x, segment_y + height - 1, width, thickness, props.color)
+        else -- underscore
+            bb:paintRect(segment_x, segment_y + height - 1, width, thickness, props.color)
+        end
+    end
 end
 
 -- Build the UI components needed, BUT not responsible for drawing them
@@ -57,55 +97,50 @@ end
 -- In that flow, we will draw the UI in the onPageUpdate function.
 -- @see RulerUI:setEnabled to see the flow of how the UI is built and drawn.
 function RulerUI:buildUI()
-    -- Create or update the ruler line widget
-    local line_props = self.ruler:getRulerProperties()
-    local geom = self.ruler:getRulerGeometry()
-
-    -- Create line widget
-    self.ruler_widget = LineWidget:new({
-        background = line_props.color,
-        dimen = Geom:new({ w = geom.w, h = geom.h }),
+    self.ruler_widget = RulerPaint:new({
+        segments = {},
+        props = {},
+        dimen = Geom:new({ w = 0, h = 0 }),
     })
-
-    local padding_y = 0.01 * Screen:getHeight() -- NOTE: see if this needs to be configurable
-    self.touch_container_widget = FrameContainer:new({
-        bordersize = 0,
-        padding = 0,
-        padding_top = padding_y,
-        padding_bottom = padding_y,
-        self.ruler_widget,
-    })
-
     self.movable_widget = MovableContainer:new({
         ignore_events = ignore_events,
-        self.touch_container_widget,
+        self.ruler_widget,
     })
 end
 
 -- Set positions and styling of the ruler, and repaint the UI to reflect changes.
 function RulerUI:updateUI()
-    local geom = self.ruler:getRulerGeometry()
-
-    -- remove the top padding from container to get the correct y position of line.
-    local trans_y = geom.y - self.touch_container_widget.padding_top
-    local curr_y = self.movable_widget:getMovedOffset().y
-
-    if trans_y ~= curr_y then
-        self.movable_widget:setMovedOffset({ x = geom.x, y = trans_y })
+    if not self.movable_widget or not self.ruler_widget then
+        return
+    end
+    local geometry = self.ruler:getRulerGeometry()
+    if geometry.y == nil then
+        return
     end
 
-    local line_props = self.ruler:getRulerProperties()
-    self.ruler_widget.background = line_props.color
-    self.ruler_widget.style = line_props.style
-    self.ruler_widget.dimen.h = line_props.thickness
+    self.movable_widget:setMovedOffset({ x = geometry.x, y = geometry.y })
+    -- Mutate in place: the movable container may hold a reference to
+    -- this very dimen table.
+    self.ruler_widget.dimen.w = geometry.w
+    self.ruler_widget.dimen.h = geometry.h
+
+    local segments = {}
+    for _, segment in ipairs(geometry.segments or {}) do
+        segments[#segments + 1] = {
+            x = segment.x - geometry.x,
+            y = segment.y - geometry.y,
+            w = segment.w,
+            h = segment.h,
+        }
+    end
+    self.ruler_widget.segments = segments
+    self.ruler_widget.props = self.ruler:getRulerProperties()
 
     self:repaint()
 end
 
 -- Refresh only select region of the screen where the ruler has or will be drawn.
 function RulerUI:repaint()
-    -- logger.info("--- RulerUI:repaint ---")
-
     if not self.movable_widget then
         return
     end
@@ -116,10 +151,12 @@ function RulerUI:repaint()
         orig_dimen = self.movable_widget.dimen:copy()
     end
 
-    -- The callback will be called in the next tick, so the movable_widget here is the one that is moved to the new position
+    -- The callback runs in the next tick, so movable_widget here is
+    -- already at the new position.
     UIManager:setDirty("all", function()
         -- If widget is already drawn, combine the original dimen with the new one
-        local update_region = orig_dimen and orig_dimen:combine(self.movable_widget.dimen) or self.movable_widget.dimen
+        local current_dimen = self.movable_widget.dimen
+        local update_region = orig_dimen and orig_dimen:combine(current_dimen) or current_dimen
         logger.dbg("ReadingRuler: refresh region", update_region)
         return "ui", update_region
     end)
@@ -131,11 +168,15 @@ function RulerUI:paintTo(bb, x, y)
         return
     end
 
-    -- Paint the ruler widget to the screen
     if self.movable_widget then
-        -- logger.info("--- RulerUI:paintTo ---")
         self.movable_widget:paintTo(bb, x, y)
     end
+end
+
+-- Ask the next page update to restore the position saved in the book's
+-- sidecar before falling back to normal landing.
+function RulerUI:requestPositionRestore()
+    self._restore_position = true
 end
 
 -- In each page update, we need to calculate the coordinates of the ruler line
@@ -145,43 +186,185 @@ function RulerUI:onPageUpdate(new_page)
         return
     end
 
+    if self._restore_position then
+        self._restore_position = false
+        if self.ruler:restorePosition() then
+            self:updateUI()
+            self._viewport_sig = self.ruler:viewportSignature()
+            return
+        end
+    end
+
     -- This will only calculate the ruler position
     self.ruler:setInitialPositionOnPage(new_page)
 
     -- After calculating the position, we need to update the UI
     self:updateUI()
+    self._viewport_sig = self.ruler:viewportSignature()
+end
+
+-- Viewport shifted without a page change (fragment pan, zoom, CRE
+-- scroll): keep the ruler on its line at the new screen position, or
+-- land a pending scroll target that just came on screen. Deduplicated
+-- by viewport signature: one shift often emits several events, and a
+-- nested ViewRecalculate during PageUpdate must not re-land.
+function RulerUI:onViewportChanged()
+    if not self.settings:isEnabled() then
+        return false
+    end
+    if not self.ruler.current_sbox and not self.ruler.pending then
+        return false
+    end
+    local sig = self.ruler:viewportSignature()
+    if sig == self._viewport_sig then
+        return false
+    end
+    self._viewport_sig = sig
+    if self.ruler:restoreAnchor() then
+        self:updateUI()
+        return true
+    end
+    return false
+end
+
+-- Apply a pan and report whether the viewport actually moved.
+-- ReaderView:PanningUpdate clamps inside page_area, so "no move" means
+-- the requested shift is beyond the page edge.
+function RulerUI:_applyPan(dx, dy)
+    local before = self.ruler:viewportSignature()
+    self.ui.view:PanningUpdate(dx, dy)
+    local moved = self.ruler:viewportSignature() ~= before
+    trace("pan", "d=" .. tostring(dx) .. "," .. tostring(dy), "moved=" .. tostring(moved))
+    return moved
+end
+
+-- Panorama order: finish the vertical cycle inside the current
+-- horizontal window first, then shift right toward a column outside it.
+-- A clamped vertical pass retries with the suppressed horizontal part
+-- before concluding the target is unreachable, so a cross-column step
+-- is never mistaken for a page turn.
+--
+-- Termination: each pass either resolves the pending, moves the
+-- viewport closer to the target, or clamps. A move strictly reduces the
+-- remaining delta or exhausts the page slack (PanningUpdate clamps to
+-- page_area), so after at most two moves per axis a pass clamps. A
+-- clamp ends in skipToReachable, which lands on a strictly later line
+-- or returns false, and false turns the page. Hence a tap always
+-- terminates and always changes something.
+local MAX_PAN_PASSES = 4
+
+function RulerUI:_panPaged()
+    for _ = 1, MAX_PAN_PASSES do
+        local pan_x, pan_y = self.ruler:pendingPanDelta(true)
+        if not pan_x then
+            break
+        end
+        if not self:_applyPan(pan_x, pan_y) then
+            local full_x, full_y = self.ruler:pendingPanDelta(false)
+            if full_x and self:_applyPan(full_x, full_y) then
+                break
+            end
+            local direction = self.ruler.pending and self.ruler.pending.direction
+            local sign = direction == "prev" and -1 or 1
+            if self.ruler:skipToReachable(sign) then
+                break
+            end
+            self.ruler.pending = nil
+            return self:_turnPage(sign)
+        end
+    end
+    self:onViewportChanged()
+    return true
+end
+
+-- Reflow scroll: bring the target line into view by scrolling exactly
+-- the needed delta, not a whole page.
+function RulerUI:_scrollReflow()
+    local _, dy = self.ruler:pendingPanDelta(true)
+    if dy and dy ~= 0 then
+        self.ruler:scrollReflow(dy)
+    end
+    self:onViewportChanged()
+    return true
+end
+
+function RulerUI:_panTowardPending(token)
+    local is_cre = self.ui.rolling ~= nil
+    local page_scroll = self.ui.view and self.ui.view.page_scroll
+    if not is_cre and not page_scroll then
+        return self:_panPaged()
+    end
+    if is_cre and self.ruler:creScrollPos() then
+        return self:_scrollReflow()
+    end
+    self.ui:handleEvent(Event:new("GotoViewRel", token == "scroll_down" and 1 or -1))
+    self:onViewportChanged()
+    return true
+end
+
+-- Genuine page turn at semantic exhaustion. GotoPageRel is the event
+-- mupdftwopage marks as a real turn (GotoRelativePage lands unmarked
+-- and snaps back to the same spread side); reflow and page-scroll keep
+-- GotoViewRel for their end-of-page positioning.
+function RulerUI:_turnPage(sign)
+    local is_cre = self.ui.rolling ~= nil
+    local page_scroll = self.ui.view and self.ui.view.page_scroll
+    local before = self.ruler:viewportSignature()
+    trace("turn", "sign=" .. tostring(sign), "page=" .. tostring(self.ruler:currentPageNumber()))
+    if is_cre or page_scroll then
+        self.ui:handleEvent(Event:new("GotoViewRel", sign))
+    else
+        self.ui:handleEvent(Event:new("GotoPageRel", sign))
+    end
+    if self.ruler:viewportSignature() == before then
+        -- Document boundary: nothing to turn to. Stop here, otherwise
+        -- the next tap would repeat the same no-op forever.
+        trace("turn no-op at boundary")
+        return false
+    end
+    self:onViewportChanged()
+    return true
 end
 
 --- Handle navigation between lines or pages, returns true if handled
 ---@param direction string "next" or "prev" to indicate navigation direction
 ---@return boolean
 function RulerUI:handleLineNavigation(direction)
-    if direction == "next" then
-        if self.ruler:moveToNextLine() then
-            self:updateUI()
-            return true
-        end
-        -- If we can't move to next line, go to next page
-        self.ui:handleEvent(Event:new("GotoViewRel", 1))
-        return true
-    elseif direction == "prev" then
-        if self.ruler:moveToPreviousLine() then
-            self:updateUI()
-            return true
-        end
-        -- If we can't move to previous line, go to previous page
-        self.ui:handleEvent(Event:new("GotoViewRel", -1))
+    local sign = direction == "next" and 1 or -1
+    -- Plain if: `sign > 0 and next() or prev()` would call prev() when
+    -- next() returns false (the Lua and/or idiom), reversing direction
+    -- exactly at a page boundary.
+    local res
+    if sign > 0 then
+        res = self.ruler:moveToNextLine()
+    else
+        res = self.ruler:moveToPreviousLine()
+    end
+    if res == true then
+        self:updateUI()
         return true
     end
-    return false
+    if res == "scroll_up" or res == "scroll_down" then
+        return self:_panTowardPending(res)
+    end
+    -- false means the document boundary (next = i+1 by construction),
+    -- so the page turn here is always legitimate.
+    return self:_turnPage(sign)
 end
 
 -- Ruler enabled state --
 function RulerUI:setEnabled(enabled)
+    if self.on_enabled_changed then
+        self.on_enabled_changed(enabled)
+    end
     if enabled then
         self.settings:enable()
         self:buildUI()
-        self.ruler:setInitialPositionOnPage(self.document:getCurrentPage())
+        self:requestPositionRestore()
+        self.ruler:setInitialPositionOnPage(
+            (self.document.getCurrentPage and self.document:getCurrentPage())
+                or (self.ui.view and self.ui.view.state and self.ui.view.state.page)
+        )
         self:updateUI()
         self:displayNotification(_("Reading ruler enabled"))
     else
@@ -206,10 +389,8 @@ function RulerUI:onTap(_, ges)
 
     if is_tap_on_ruler then
         if is_tap_to_move then
-            -- logger.info("--- ReadingRuler: exit tap to move ---")
             self.ruler:exitTapToMoveMode()
         else
-            -- logger.info("--- ReadingRuler: enter tap to move ---")
             self.ruler:enterTapToMoveMode()
             self:notifyTapToMove()
         end
@@ -219,8 +400,7 @@ function RulerUI:onTap(_, ges)
     end
 
     if is_tap_to_move then
-        -- logger.info("--- ReadingRuler: tap to move ---")
-        self.ruler:moveToNearestLine(ges.pos.y)
+        self.ruler:moveToNearestLine(ges.pos.y, ges.pos.x)
         self.ruler:exitTapToMoveMode()
         self:updateUI()
         return true

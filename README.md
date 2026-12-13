@@ -1,101 +1,66 @@
-![cover](https://github.com/user-attachments/assets/e2d5d86d-3376-46a6-a265-9be218021b14)
+# Reading Ruler Plugin for KOReader (flow-based fork)
 
-<p align="center">
-  <a href="https://ko-fi.com/syakhisk" target="_blank"> <img src="https://ko-fi.com/img/githubbutton_sm.svg"/> </a>
-</p>
+This is a **fork** of
+[Syakhisk/readingruler.koplugin](https://github.com/Syakhisk/readingruler.koplugin),
+maintained as a separate project. It keeps the original idea - a movable
+underline that guides reading - but its navigation core has been rewritten,
+so it behaves differently from upstream.
 
-# Reading Ruler Plugin for KOReader
+The upstream project is the source of the plugin concept, the gestures and
+the settings UI. Everything about how the ruler moves through a document is
+this fork's own work.
 
-**Reading Ruler** is a KOReader plugin that adds a movable underline (ruler) to help readers focus on specific text lines, ideal for guided reading or improving focus.
+## What is different from upstream
 
-## Features
+- **Navigation follows a geometric reading flow, not guesses.**
+  Columns are detected from the page geometry (left margins, median right
+  edges) and every text line is assigned to exactly one column - no line
+  can be silently dropped. Navigation is an index into that sequence:
+  next is `index + 1`, so a line cannot be skipped, and a page turn is only
+  possible at the sequence boundary.
+- **Panorama order.** Moving down a column and off its bottom edge resets to
+  the top of the page inside the current horizontal window *before* the view
+  shifts right. The page is turned only after the last line of the last
+  column.
+- **Line and word modes.** In word mode the ruler moves word by word and a
+  word hyphenated across a line break (`inter-` / `national`) is a single
+  unit underlined on both line parts. It follows the same hyphenation rule
+  as KOReader's own text extraction.
+- **Reflow support.** In CRE scroll mode the position is tracked by
+  document coordinates and the view scrolls by the exact delta instead of a
+  whole page.
+- **Highlight-style rendering.** The ruler can be drawn as underline,
+  strikethrough, invert or lighten - the same drawers KOReader uses for
+  highlights - across one or more segments.
+- **Position is saved** in the book's `.sdr` directory as a small
+  per-device plain-text file (`reading_ruler.<device>.txt`), which is safe
+  to sync with file-level tools like Syncthing: devices never write the
+  same file, and a manual merge is trivial if needed.
+- **Keys.** While the ruler is enabled the arrow / page keys move it; with
+  the modifier they keep KOReader's default paging behaviour.
 
-This plugin simply introduce a customizable underline that can be moved up or down to guide your reading.
-
-### Navigation Options
-
-- **Tap Mode**: Tap to move the ruler to the next line, swipe up to move it up. (Swipe down is unused)
-- **Swipe Navigation**: Use swipe gestures to move the ruler to the next or previous line of text.
-- **Custom Gestures**: Configure custom gestures to navigate through the text, such as tapping corners or edges of the screen.
-
-### Tap-to-Move Mode
-
-Skipped a couple of lines without moving the ruler? No problem, you can quickly reposition the ruler by tapping on the desired line.
-
-
-To get to this mode, you can tap the ruler (the ruler will turn into dashed line) and then tap on the desired line to move the ruler there.
-
-<img width="896" alt="tap-to-move-demo" src="https://github.com/user-attachments/assets/0b22e6fe-46ae-4f1c-82ad-01cdeca7cd70" />
-
-### Ruler Customization
-
-- **Thickness**: Adjust the thickness of the ruler to suit your reading preferences.
-- **Intensity** (Opacity): Set the opacity of the ruler to make it more or less prominent.
-
-### Automatic Page Navigation
-
-Automatically navigate to the next or previous page when reaching the end of the current page:
-
-- If the ruler is at the top of the page, navigating up will navigate to the previous page and put the ruler at the bottom of the page,
-- and if it is at the bottom, swiping down will navigate to the next page and put the ruler at the top of the page.
-
-## Preview
-
-<table>
-   <tr>
-      <td>
-         <img src="https://github.com/user-attachments/assets/66661951-c5b5-4d9c-9c4c-c1817570c885">
-      </td>
-      <td>
-         <img src="https://github.com/user-attachments/assets/cc785f42-c1ba-490d-9d4b-7643aa8bb291">
-      </td>
-      <td>
-         <img src="https://github.com/user-attachments/assets/d4b50994-75e3-432f-85fe-105f402ef5e3">
-      </td>
-   </tr>
-</table>
+See [NAVIGATION.md](NAVIGATION.md) for the navigation model and the
+axes matrix (page layout, zoom mode, direction mode, viewport).
 
 ## Installation
 
-1. Go to the [releases page](https://github.com/Syakhisk/readingruler.koplugin/releases).
-2. Download the `readingruler.koplugin.zip` file from the latest release.
-3. Extract and copy the `readingruler.koplugin` folder into the `plugins` directory of your KOReader installation.
-4. Restart KOReader to load the plugin.
+Copy this directory into KOReader's plugin directory as
+`readingruler.koplugin`:
 
-## Known Issues
+```
+koreader/plugins/readingruler.koplugin/
+```
 
-### Two Columns Mode
+The original plugin's instructions still apply for gestures and menu
+entries.
 
-Some features of this plugin may not work as expected in two columns mode, this may be fixed in the future:
+## Development
 
-- Swipe navigation on page start/end will not move to next/previous page.
-- The ruler may jump further than expected if the left and right columns texts are not aligned.
+- `luacheck .` - strict lint (`.luacheckrc`)
+- `stylua .` - formatting (`stylua.toml`)
+- Headless test harnesses live outside the repository for now; the
+  navigation invariants they check are described in `NAVIGATION.md`.
 
-### Line-skipping
+## License
 
-If the last line in the paragraphs is short, the plugin may skip one line ahead. This is due to the way that KOreader determine lines visible in the page.
-
-## Contributions
-I am open to feature requests to improve the plugin. Issues or Pull requests are welcomed!
-
-## Laundry List
-
-TODO:
-
-- [ ] Support two columns
-- [ ] Support continuous/scroll view mode
-
-DONE:
-
-- [x] Update screenshots in readme and add demo
-- [x] Add option to use:
-  - [x] Swipe mode
-  - [x] Tap mode
-  - [x] Disable default gestures (create event for navigation)
-- [x] Customize line thickness / width
-- [x] Ignore screen edges for swipe mode
-
-## Shout-outs
-
-- https://github.com/koreader/contrib
-- https://github.com/Billiam/hardcoverapp.koplugin
+Same license as upstream - see [LICENSE](LICENSE).

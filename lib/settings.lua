@@ -1,6 +1,5 @@
 local DataStorage = require("datastorage")
 local LuaSettings = require("luasettings")
-local logger = require("logger")
 
 -- Constants for settings
 local SETTINGS_FILE = DataStorage:getSettingsDir() .. "/readingruler_settings.lua"
@@ -8,7 +7,12 @@ local DEFAULTS = {
     enabled = false,
     line_thickness = 2,
     line_intensity = 0.7,
+    unit = "line", -- line | word (word respects hyphenation)
+    drawer = "underscore", -- underscore | strikeout | invert | lighten
     navigation_mode = "tap", -- tap, swipe, none
+    -- auto (document / KOReader zoom Direction), zoom_direction 0..7,
+    -- or legacy ltr/rtl
+    direction = "auto",
     notification = true,
 }
 
@@ -97,11 +101,6 @@ end
 --- Disable the plugin and flush.
 function Settings:disable()
     self:set("enabled", false)
-end
-
-function Settings:___dump()
-    -- logger.info("--- Settings ---")
-    -- logger.info(require("ffi/serpent").block(self.settings.data))
 end
 
 return Settings
