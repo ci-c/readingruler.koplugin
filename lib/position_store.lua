@@ -23,6 +23,8 @@
 
 local util = require("util")
 
+---@class PositionStore
+---@field path string
 local PositionStore = {}
 PositionStore.__index = PositionStore
 

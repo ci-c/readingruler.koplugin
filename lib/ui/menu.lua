@@ -17,6 +17,7 @@ function Menu:new(args)
     o.settings = args.settings
     o.ruler = args.ruler
     o.ruler_ui = args.ruler_ui
+    o.autoturn = args.autoturn
     o.ui = args.ui
 
     return o
@@ -29,7 +30,7 @@ end
 function Menu:_applyDirection(dir)
     self.settings:set("direction", dir)
     if self.ruler then
-        self.ruler.pending = nil
+        self.ruler:clearPending()
         self.ruler:remapCurrent()
     end
     if self.settings:isEnabled() and self.ruler_ui then
@@ -51,6 +52,38 @@ function Menu:addToMainMenu(menu_items)
                 callback = function()
                     self.ruler_ui:toggleEnabled()
                 end,
+            },
+            {
+                text = _("Autoturn"),
+                keep_menu_open = true,
+                sub_item_table = {
+                    {
+                        text = _("Start autoturn"),
+                        checked_func = function()
+                            return self.settings:get("autoturn_enabled") == true
+                        end,
+                        callback = function(menu)
+                            local enabled = not self.settings:get("autoturn_enabled")
+                            self.settings:set("autoturn_enabled", enabled)
+                            if enabled then
+                                self.autoturn:start()
+                            else
+                                self.autoturn:stop()
+                                self.ruler_ui:displayNotification(_("Autoturn stopped"))
+                            end
+                            if menu then
+                                menu:updateItems()
+                            end
+                        end,
+                    },
+                    {
+                        text = _("Interval"),
+                        keep_menu_open = true,
+                        callback = function()
+                            self:showAutoturnIntervalDialog()
+                        end,
+                    },
+                },
             },
             {
                 text = _("Navigation unit"),
@@ -287,6 +320,27 @@ function Menu:showLineThicknessDialog()
 
             if self.settings:isEnabled() then
                 self.ruler_ui:updateUI()
+            end
+        end,
+    })
+
+    UIManager:show(spin_widget)
+end
+
+function Menu:showAutoturnIntervalDialog()
+    local spin_widget = SpinWidget:new({
+        value = self.settings:get("autoturn_interval"),
+        value_min = 1,
+        value_max = 3600,
+        value_step = 1,
+        value_hold_step = 10,
+        title_text = _("Autoturn interval"),
+        info_text = _("Seconds between each ruler advance."),
+        ok_text = _("Set interval"),
+        callback = function(new_interval)
+            self.settings:set("autoturn_interval", new_interval.value)
+            if self.settings:get("autoturn_enabled") then
+                self.autoturn:start()
             end
         end,
     })

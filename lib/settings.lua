@@ -14,6 +14,9 @@ local DEFAULTS = {
     -- or legacy ltr/rtl
     direction = "auto",
     notification = true,
+    -- Autoturn advances the ruler one line every interval while active.
+    autoturn_enabled = false,
+    autoturn_interval = 30,
 }
 
 ---@class Settings

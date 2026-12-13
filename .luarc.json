@@ -1,0 +1,27 @@
+{
+    "$schema": "https://raw.githubusercontent.com/LuaLS/vscode-lua/master/setting/schema.json",
+    "runtime.version": "LuaJIT",
+    "runtime.builtin": {
+        "package": "disable"
+    },
+    "workspace.library": [
+        "/usr/lib/koreader/frontend",
+        "/usr/lib/koreader"
+    ],
+    "workspace.checkThirdParty": false,
+    "diagnostics.globals": [
+        "G_reader_settings",
+        "G_defaults"
+    ],
+    "diagnostics.severity": {
+        "undefined-global": "Error",
+        "undefined-field": "Error",
+        "need-check-nil": "Error",
+        "unknown-cast-variable": "Warning",
+        "duplicate-index": "Error",
+        "unbalanced-assignments": "Error"
+    },
+    "type.weakUnionCheck": true,
+    "format.enable": false,
+    "telemetry.enable": false
+}

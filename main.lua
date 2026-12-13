@@ -5,11 +5,13 @@ local Geom = require("ui/geometry")
 local GestureRange = require("ui/gesturerange")
 local Event = require("ui/event")
 local InputContainer = require("ui/widget/container/inputcontainer")
+local UIManager = require("ui/uimanager")
 
 local Settings = require("lib/settings")
 local Ruler = require("lib/ruler")
 local RulerUI = require("lib/ui/ruler_ui")
 local Menu = require("lib/ui/menu")
+local Autoturn = require("lib/autoturn")
 local Dispatcher = require("dispatcher")
 
 local ReadingRuler = InputContainer:extend({
@@ -34,13 +36,24 @@ function ReadingRuler:init()
         document = self.document,
         on_enabled_changed = function(enabled)
             self:_setCoreKeysActive(not enabled)
+            if enabled then
+                self.autoturn:start()
+            else
+                self.autoturn:stop()
+            end
         end,
+    })
+
+    self.autoturn = Autoturn:new({
+        settings = self.settings,
+        ruler_ui = self.ruler_ui,
     })
 
     self.menu = Menu:new({
         settings = self.settings,
         ruler = self.ruler,
         ruler_ui = self.ruler_ui,
+        autoturn = self.autoturn,
         ui = self.ui,
     })
 
@@ -59,12 +72,16 @@ function ReadingRuler:init()
     -- Register key bindings (arrows / page keys move the ruler)
     self:registerKeyEvents()
 
+    -- Reset the autoturn countdown on user activity, like core autoturn.
+    UIManager.event_hook:registerWidget("InputEvent", self)
+
     -- Initialize UI if enabled
     if self.settings:isEnabled() then
         self:_setCoreKeysActive(false)
         -- NOTE: only build the UI here, positioning is set in onPageUpdate
         self.ruler_ui:buildUI()
         self.ruler_ui:requestPositionRestore()
+        self.autoturn:start()
     end
 end
 
@@ -124,14 +141,16 @@ function ReadingRuler:registerKeyEvents()
         RULER_KEYS[2],
         RULER_KEYS[3],
         RULER_KEYS[4],
-        event = "ReadingRulerNextLine",
+        -- Same event as the registered gesture action: one handler for
+        -- touch, keys and custom gestures.
+        event = "ReadingRulerMoveToNextLine",
     }
     self.key_events.RulerPreviousLine = {
         RULER_KEYS_BACK[1],
         RULER_KEYS_BACK[2],
         RULER_KEYS_BACK[3],
         RULER_KEYS_BACK[4],
-        event = "ReadingRulerPreviousLine",
+        event = "ReadingRulerMoveToPreviousLine",
     }
     -- Modified variants: default behaviour, delegated to core.
     self.key_events.RulerDefaultNext = {
@@ -171,22 +190,16 @@ function ReadingRuler:_setCoreKeysActive(active)
             binding.is_inactive = not active
         end
     end
-end
-
-function ReadingRuler:onReadingRulerNextLine()
-    if not self.settings:isEnabled() then
-        return false
+    -- Arrow keys may also be bound by ReaderPanning (keyboard + d-pad).
+    local panning = self.ui and self.ui.panning
+    if panning and panning.key_events then
+        for _, name in ipairs({ "MoveUp", "MoveDown", "MoveLeft", "MoveRight" }) do
+            local binding = panning.key_events[name]
+            if binding then
+                binding.is_inactive = not active
+            end
+        end
     end
-    self.ruler_ui:handleLineNavigation("next")
-    return true
-end
-
-function ReadingRuler:onReadingRulerPreviousLine()
-    if not self.settings:isEnabled() then
-        return false
-    end
-    self.ruler_ui:handleLineNavigation("prev")
-    return true
 end
 
 function ReadingRuler:onReadingRulerDefaultNext()
@@ -205,8 +218,35 @@ function ReadingRuler:onReadingRulerDefaultPrevious()
     return true
 end
 
+-- The document edge was reached (core emits EndOfBook itself on a
+-- forward no-op turn): stop advancing, there is nowhere left to go.
+-- Returning false lets ReaderStatus handle the event as usual.
+function ReadingRuler:onEndOfBook()
+    self.autoturn:stop()
+    return false
+end
+
 function ReadingRuler:onCloseWidget()
+    self.autoturn:stop()
     self:_setCoreKeysActive(true)
+end
+
+function ReadingRuler:onCloseDocument()
+    self.autoturn:stop()
+end
+
+-- User activity restarts the autoturn countdown.
+function ReadingRuler:onInputEvent()
+    self.autoturn:onInputEvent()
+end
+
+-- Do not advance while suspended; resume restarts when still enabled.
+function ReadingRuler:onSuspend()
+    self.autoturn:stop()
+end
+
+function ReadingRuler:onResume()
+    self.autoturn:start()
 end
 
 -- Register actions so that user can bind them to gestures
@@ -290,13 +330,22 @@ function ReadingRuler:onTap(arg, ges)
     return self.ruler_ui:onTap(arg, ges)
 end
 
--- Custom Events (Actions) --
+-- Custom Events (Actions) -- one entry point for touch gestures,
+-- keyboard shortcuts and user-bound gestures alike.
 function ReadingRuler:onReadingRulerMoveToNextLine()
+    if not self.settings:isEnabled() then
+        return false
+    end
     self.ruler_ui:handleLineNavigation("next")
+    return true
 end
 
 function ReadingRuler:onReadingRulerMoveToPreviousLine()
+    if not self.settings:isEnabled() then
+        return false
+    end
     self.ruler_ui:handleLineNavigation("prev")
+    return true
 end
 
 function ReadingRuler:onReadingRulerSetState(state)
